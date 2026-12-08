@@ -159,7 +159,10 @@ function checkHistory(
     assert.equal(times.get(name), originalTime, name);
   const actual = storedRecords(db);
   assert.equal(actual.scans.length, fixture.expected.scans.length);
-  assert.partialDeepStrictEqual(actual, fixture.expected);
+  // Node 22.13 compares array elements strictly even in a partial assertion.
+  for (const [index, row] of fixture.expected.scans.entries())
+    assert.partialDeepStrictEqual(actual.scans[index], row);
+  assert.partialDeepStrictEqual(actual.run, fixture.expected.run);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
 }
 
