@@ -18,21 +18,17 @@ async function history(t: TestContext, version: number, foreignKeys = false) {
   const db = open(t, path, migrationsThrough(version));
   const pragma = `PRAGMA foreign_keys = ${Number(foreignKeys)}`;
   db.exec(pragma);
+  const rows = (sql: string) => db.prepare(sql).all().map(Object.values);
   function upgrade(seed: string) {
     // Exercise the migrator's commit of the caller's pending writes.
     pythonMigrations([path], `${pragma}; BEGIN; ${seed}`);
-    const names = rows("SELECT version, name FROM schema_migrations");
-    assert.partialDeepStrictEqual(Object.fromEntries(names), {
-      12: "scan continuation threads",
-      13: "scan scope file counts",
-      18: "clear legacy delivered handoff claims",
-      19: "persist setup workspace preference",
-      20: "phase-specific scan progress",
-      21: "current scan preflight state",
-      22: "replayable scan launch recipes",
-    });
+    assert.deepEqual(
+      rows(
+        "SELECT version, name FROM schema_migrations WHERE version <= 22 ORDER BY version",
+      ),
+      migrationsThrough(22).map(({ version, name }) => [version, name]),
+    );
   }
-  const rows = (sql: string) => db.prepare(sql).all().map(Object.values);
   return { db, upgrade, rows };
 }
 
