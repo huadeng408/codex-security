@@ -1,23 +1,14 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { cp, stat, unlink } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { test } from "node:test";
-import { promisify } from "node:util";
 import { workbenchArgs } from "../src/workbench-arguments.ts";
 import {
   createWorkbenchFixture,
-  scripts,
+  isolatedScript,
+  pluginRoot,
 } from "./workbench-command-fixture.ts";
-import { fixturePython } from "./support/python.ts";
 import { createTemporaryDirectories } from "./support/temporary-directories.ts";
-
-const plugin = dirname(scripts);
-const exec = promisify(execFile);
-
-function isolated(...args: string[]) {
-  return exec(fixturePython, ["-I", "-X", "utf8", ...args], { cwd: scripts });
-}
 
 for (const script of [
   "deep_scan_config.py",
@@ -29,7 +20,7 @@ for (const script of [
   "workbench_publication.py",
 ]) {
   test(`${script} shows usage in an isolated interpreter`, async () => {
-    assert.match((await isolated(script, "--help")).stdout, /usage:/i);
+    assert.match((await isolatedScript(script, "--help")).stdout, /usage:/i);
   });
 }
 
@@ -40,24 +31,24 @@ from pathlib import Path
 sys.path.insert(0, str(Path.cwd()))
 for script in sorted(Path.cwd().glob("*.py")):
     importlib.import_module(script.stem)`;
-  await isolated("-c", program);
+  await isolatedScript("-c", program);
 });
 
 test("the finalizer and validator complete the legacy example", async (t) => {
   const temporary = createTemporaryDirectories(true);
   t.after(() => temporary.cleanup());
   const directory = await temporary.create("legacy-scan-");
-  await cp(join(plugin, "examples/legacy-completed-scan"), directory, {
+  await cp(join(pluginRoot, "examples/legacy-completed-scan"), directory, {
     recursive: true,
   });
   const report = join(directory, "report.md");
   await unlink(report);
   const args = ["--scan-dir", directory];
-  const schema = ["--schema-dir", join(plugin, "schemas")];
-  await isolated("finalize_scan_contract.py", ...args, ...schema);
+  const schema = ["--schema-dir", join(pluginRoot, "schemas")];
+  await isolatedScript("finalize_scan_contract.py", ...args, ...schema);
   assert.ok((await stat(report)).size > 0);
   assert.ok((await stat(join(directory, "exports/results.sarif"))).isFile());
-  const result = await isolated("validate_scan_contract.py", ...args);
+  const result = await isolatedScript("validate_scan_contract.py", ...args);
   const receipt = JSON.parse(result.stdout);
   assert.equal(receipt.status, "valid");
   assert.equal(receipt.manifestPath, join(directory, "scan-manifest.json"));

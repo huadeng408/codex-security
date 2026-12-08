@@ -13,7 +13,12 @@ import { fixturePython } from "./support/python.ts";
 import { temporaryDirectory } from "./support/temporary-directories.ts";
 
 const exec = promisify(execFile);
-export const scripts = join(import.meta.dirname, "../../scripts");
+export const pluginRoot = join(import.meta.dirname, "../..");
+const scripts = join(pluginRoot, "scripts");
+
+export function isolatedScript(...args: string[]) {
+  return exec(fixturePython, ["-I", "-X", "utf8", ...args], { cwd: scripts });
+}
 
 export function createWorkbenchRunner(
   root: string,
