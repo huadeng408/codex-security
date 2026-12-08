@@ -18,18 +18,18 @@ async function history(t: TestContext, version: number, foreignKeys = false) {
   const db = open(t, path, migrationsThrough(version));
   const pragma = `PRAGMA foreign_keys = ${Number(foreignKeys)}`;
   db.exec(pragma);
-  const rows = (sql: string) => db.prepare(sql).all().map(Object.values);
+  function assertRows(sql: string, expected: unknown[][]) {
+    assert.deepEqual(db.prepare(sql).all().map(Object.values), expected, sql);
+  }
   function upgrade(seed: string) {
     // Exercise the migrator's commit of the caller's pending writes.
     pythonMigrations([path], `${pragma}; BEGIN; ${seed}`);
-    assert.deepEqual(
-      rows(
-        "SELECT version, name FROM schema_migrations WHERE version <= 22 ORDER BY version",
-      ),
+    assertRows(
+      "SELECT version, name FROM schema_migrations WHERE version <= 22 ORDER BY version",
       migrationsThrough(22).map(({ version, name }) => [version, name]),
     );
   }
-  return { db, upgrade, rows };
+  return { db, upgrade, assertRows };
 }
 
 const scanColumns = `id, workspace_id, scan_dir, status, started_at, created_at, updated_at,
@@ -53,7 +53,7 @@ test("restores missing handoff fields over newer receipts", async (t) => {
 });
 
 test("clears delivered claims once and preserves pending claims", async (t) => {
-  const { upgrade, rows } = await history(t, 18);
+  const { upgrade, assertRows } = await history(t, 18);
   const claims =
     "SELECT handoff_claimed_at, handoff_claim_token FROM scans ORDER BY id";
   const pending = ["then", "claim-pending"];
@@ -62,10 +62,10 @@ test("clears delivered claims once and preserves pending claims", async (t) => {
     INSERT INTO scans (${scanColumns}, handoff_status, handoff_claimed_at, handoff_claim_token)
       SELECT id, id, '/' || id, 'running', 'then', 'then', 'then', ${scanDefaults},
         id, 'then', 'claim-' || id FROM workspaces;`);
-  assert.deepEqual(rows(claims), [[null, null], pending]);
+  assertRows(claims, [[null, null], pending]);
   upgrade(`UPDATE scans SET handoff_claimed_at = 'today', handoff_claim_token = 'current'
     WHERE id = 'delivered'`);
-  assert.deepEqual(rows(claims), [["today", "current"], pending]);
+  assertRows(claims, [["today", "current"], pending]);
 });
 
 const phase = migrations[19].statements.join("\n");
@@ -93,41 +93,35 @@ for (const [layout, version, seed, counts] of [
   ["preview receipts", 11, earlyReceipts, [5, 2, "checks", 6, 4]],
 ] as const) {
   test(`repairs progress with ${layout}`, async (t) => {
-    const { db, upgrade, rows } = await history(t, version);
+    const { db, upgrade, assertRows } = await history(t, version);
     upgrade(`${legacyScan}
       INSERT INTO scan_progress (scan_id, updated_at) VALUES ('legacy-scan', 'then');
       ${seed}`);
     if (version === 18) {
       upgrade(`INSERT INTO setup_preferences (singleton, skip_setup_ui, updated_at)
         VALUES (1, 1, 'then')`);
-      assert.deepEqual(rows("SELECT skip_setup_ui FROM setup_preferences"), [
-        [1],
-      ]);
+      assertRows("SELECT skip_setup_ui FROM setup_preferences", [[1]]);
     }
     const progress = `SELECT phase_items_total, phase_items_completed, phase_progress_unit,
       preflight_checks_total, preflight_checks_completed, preflight_issues_json, scope_file_count
       FROM scan_progress`;
-    assert.deepEqual(rows(progress), [[...counts, "[]", null]]);
-    assert.deepEqual(rows("SELECT continuation_thread_id FROM scans"), [
-      [null],
-    ]);
+    assertRows(progress, [[...counts, "[]", null]]);
+    assertRows("SELECT continuation_thread_id FROM scans", [[null]]);
     const invalid = "UPDATE scan_progress SET phase_progress_unit = 'invalid'";
     assert.throws(() => db.exec(invalid), /CHECK constraint failed/u);
   });
 }
 
 test("detaches the child after recipe repair and parent deletion", async (t) => {
-  const { db, upgrade, rows } = await history(t, 21, true);
+  const { db, upgrade, assertRows } = await history(t, 21, true);
   upgrade(`INSERT INTO schema_migrations VALUES (22, 'dynamic scan execution profiles', 'then');
     ${legacyScan}
     UPDATE scans SET status = 'complete'`);
-  const recipe = rows("SELECT recipe_json, parent_scan_id FROM scans");
-  assert.deepEqual(recipe, [[null, null]]);
+  assertRows("SELECT recipe_json, parent_scan_id FROM scans", [[null, null]]);
   db.exec(`BEGIN;
     INSERT INTO scans (${scanColumns}, parent_scan_id)
     VALUES ('child', 'legacy-workspace', '/child', 'running', 'now', 'now', 'now', ${scanDefaults}, 'legacy-scan');
     DELETE FROM scans WHERE id = 'legacy-scan';
     COMMIT;`);
-  const child = rows("SELECT id, parent_scan_id FROM scans");
-  assert.deepEqual(child, [["child", null]]);
+  assertRows("SELECT id, parent_scan_id FROM scans", [["child", null]]);
 });
