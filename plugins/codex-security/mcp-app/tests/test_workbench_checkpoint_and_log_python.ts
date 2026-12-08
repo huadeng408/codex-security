@@ -10,8 +10,8 @@ import {
   migrations,
   migrationsThrough,
   openRaw,
-  pythonMigrations,
 } from "./workbench-database-fixture.ts";
+import { pythonMigrations } from "./support/python-migrations.ts";
 
 interface HistoricalLayout {
   through: number;

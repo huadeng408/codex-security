@@ -11,9 +11,11 @@ import {
   migrations,
   migrationsThrough,
   openRaw,
+} from "./workbench-database-fixture.ts";
+import {
   pythonMigrations,
   runWorkbenchPython,
-} from "./workbench-database-fixture.ts";
+} from "./support/python-migrations.ts";
 import { createTemporaryDirectories } from "./support/temporary-directories.ts";
 import workbenchMigrations from "../../shared/workbench-migrations.json" with { type: "json" };
 import type * as Database from "../src/workbench/database.ts";
