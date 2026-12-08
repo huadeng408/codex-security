@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -15,6 +16,19 @@ import { temporaryDirectory } from "./support/temporary-directories.ts";
 const exec = promisify(execFile);
 export const pluginRoot = join(import.meta.dirname, "../..");
 const scripts = join(pluginRoot, "scripts");
+const workbenchPath = join(scripts, "workbench_db.py");
+const interruptPublication = `
+import os, runpy, sys
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+import workbench_saved_results
+
+def interrupt_publication(*args, **kwargs):
+    raise OSError("Synthetic publication interruption.")
+
+workbench_saved_results._write_prepared_scan_finalization = interrupt_publication
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+`;
 
 export function isolatedScript(...args: string[]) {
   return exec(fixturePython, ["-I", "-X", "utf8", ...args], { cwd: scripts });
@@ -30,25 +44,9 @@ export function createWorkbenchRunner(
     input?: string | Buffer,
     format: "json" | "text" = "json",
   ) => {
-    const workbenchPath = join(scripts, "workbench_db.py");
     const command = [workbenchPath, ...args];
-    if (interruptFinalization && args[0] === "fail-scan") {
-      command.unshift(
-        "-c",
-        `
-import os, runpy, sys
-sys.path.insert(0, os.path.dirname(sys.argv[1]))
-import workbench_saved_results
-
-def interrupt_publication(*args, **kwargs):
-    raise OSError("Synthetic publication interruption.")
-
-workbench_saved_results._write_prepared_scan_finalization = interrupt_publication
-sys.argv = sys.argv[1:]
-runpy.run_path(sys.argv[0], run_name="__main__")
-`,
-      );
-    }
+    if (interruptFinalization && args[0] === "fail-scan")
+      command.unshift("-c", interruptPublication);
     const execution = exec(fixturePython, command, {
       signal,
       env: {
@@ -99,6 +97,27 @@ export async function createWorkbenchFixture(t: TestContext) {
       });
       return { run, claim };
     },
+  };
+}
+
+export async function createWorkerFixture(
+  run: import("../src/deep-scan/types.js").DeepScanRunState,
+  label: string,
+  kind: "discovery" | "dedup",
+) {
+  const root = join(run.scanDir, "artifacts", "deep_discovery", label);
+  const artifactDir = join(root, "output");
+  const promptPath = join(root, "prompt.md");
+  await mkdir(artifactDir, { recursive: true });
+  await writeFile(promptPath, "fixture prompt\n");
+  return {
+    id: randomUUID(),
+    scanId: run.scanId,
+    kind,
+    artifactDir,
+    promptPath,
+    resultPath: join(artifactDir, "result.json"),
+    attempt: 1,
   };
 }
 
