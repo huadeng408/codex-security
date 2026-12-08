@@ -51,6 +51,12 @@ const originalTime = "2026-07-01T00:00:00Z";
 const sourceDigests = `{"workers/review/result.json": "${"b".repeat(64)}"}`;
 const checkpointHeads = `{"workers/review": "workers/review/checkpoints/${"a".repeat(64)}.json"}`;
 
+function saveHeads(db: DatabaseSync) {
+  db.prepare(
+    "UPDATE scans SET retained_checkpoint_heads_json = ? WHERE id = 'failed' AND retained_checkpoint_heads_json IS NULL",
+  ).run(checkpointHeads);
+}
+
 function seedHistory(
   path: string,
   { through, checkpoint, logBoundary, gaps, restoredContext }: HistoricalLayout,
@@ -111,10 +117,7 @@ function seedHistory(
       db.prepare(
         "UPDATE deep_scan_runs SET discovery_user_context_json = ?",
       ).run(JSON.stringify("Original discovery context"));
-    if (checkpoint || through >= 57)
-      db.prepare(
-        "UPDATE scans SET retained_checkpoint_heads_json = ? WHERE id = 'failed'",
-      ).run(checkpointHeads);
+    if (checkpoint || through >= 57) saveHeads(db);
     if (logBoundary)
       db.exec(
         "UPDATE scans SET log_completed_at = 'saved-boundary' WHERE status = 'running'",
@@ -141,7 +144,6 @@ function checkHistory(
   db: DatabaseSync,
   ledger: typeof migrations,
   fixture: ReturnType<typeof seedHistory>,
-  pass: number,
 ) {
   const history = db
     .prepare("SELECT * FROM schema_migrations ORDER BY version")
@@ -157,21 +159,8 @@ function checkHistory(
     assert.equal(times.get(name), originalTime, name);
   const actual = storedRecords(db);
   assert.equal(actual.scans.length, fixture.expected.scans.length);
-  for (const [index, row] of fixture.expected.scans.entries()) {
-    const wroteHeads = pass === 2 && row.id === "failed";
-    assert.partialDeepStrictEqual(
-      actual.scans[index],
-      wroteHeads
-        ? { ...row, retained_checkpoint_heads_json: checkpointHeads }
-        : row,
-    );
-  }
-  assert.partialDeepStrictEqual(actual.run, fixture.expected.run);
+  assert.partialDeepStrictEqual(actual, fixture.expected);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
-  if (pass === 1)
-    db.prepare(
-      "UPDATE scans SET retained_checkpoint_heads_json = ? WHERE id = 'failed' AND retained_checkpoint_heads_json IS NULL",
-    ).run(checkpointHeads);
 }
 
 test("checkpoint and log migrations preserve historical records", async (t) => {
@@ -190,19 +179,19 @@ test("checkpoint and log migrations preserve historical records", async (t) => {
     pythonMigrations(fixtures.map(({ python }) => python));
     for (const fixture of fixtures) {
       const name = `${JSON.stringify(fixture.layout)}, pass ${pass}`;
-      await t.test(`Python ${name}`, (t) => {
-        checkHistory(
-          openRaw(t, fixture.python),
-          workbenchMigrations,
-          fixture,
-          pass,
-        );
-      });
-      await t.test(`Node ${name}`, (t) => {
-        const db = openRaw(t, fixture.node);
-        applyMigrations(db);
-        checkHistory(db, migrations, fixture, pass);
-      });
+      for (const engine of ["python", "node"] as const) {
+        await t.test(`${engine} ${name}`, (t) => {
+          const db = openRaw(t, fixture[engine]);
+          if (engine === "node") applyMigrations(db);
+          const ledger = engine === "node" ? migrations : workbenchMigrations;
+          checkHistory(db, ledger, fixture);
+          if (pass === 1) saveHeads(db);
+        });
+      }
+      const failed = fixture.expected.scans.find(
+        (scan) => scan.id === "failed",
+      )!;
+      failed.retained_checkpoint_heads_json = checkpointHeads;
     }
   }
 });
