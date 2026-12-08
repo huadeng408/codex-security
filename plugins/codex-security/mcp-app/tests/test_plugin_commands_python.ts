@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { cp, stat, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import { promisify } from "node:util";
 import { workbenchArgs } from "../src/workbench-arguments.ts";
 import {
@@ -13,8 +13,6 @@ import { fixturePython } from "./support/python.ts";
 import { createTemporaryDirectories } from "./support/temporary-directories.ts";
 
 const plugin = dirname(scripts);
-const temporary = createTemporaryDirectories(true);
-after(() => temporary.cleanup());
 const exec = promisify(execFile);
 
 function isolated(...args: string[]) {
@@ -39,21 +37,25 @@ test("all plugin scripts import in one fresh interpreter", async () => {
   const program = `import importlib, sys
 from pathlib import Path
 
-sys.path.insert(0, sys.argv[1])
-for script in sorted(Path(sys.argv[1]).glob("*.py")):
+sys.path.insert(0, str(Path.cwd()))
+for script in sorted(Path.cwd().glob("*.py")):
     importlib.import_module(script.stem)`;
-  await isolated("-c", program, scripts);
+  await isolated("-c", program);
 });
 
-test("the finalizer and validator complete the legacy example", async () => {
+test("the finalizer and validator complete the legacy example", async (t) => {
+  const temporary = createTemporaryDirectories(true);
+  t.after(() => temporary.cleanup());
   const directory = await temporary.create("legacy-scan-");
   await cp(join(plugin, "examples/legacy-completed-scan"), directory, {
     recursive: true,
   });
-  await unlink(join(directory, "report.md"));
+  const report = join(directory, "report.md");
+  await unlink(report);
   const args = ["--scan-dir", directory];
   const schema = ["--schema-dir", join(plugin, "schemas")];
   await isolated("finalize_scan_contract.py", ...args, ...schema);
+  assert.ok((await stat(report)).size > 0);
   assert.ok((await stat(join(directory, "exports/results.sarif"))).isFile());
   const result = await isolated("validate_scan_contract.py", ...args);
   const receipt = JSON.parse(result.stdout);
