@@ -5,8 +5,8 @@ import {
   migrations,
   migrationsThrough,
   open,
-  pythonMigrations,
 } from "./workbench-database-fixture.ts";
+import { pythonMigrations } from "./support/python-migrations.ts";
 import { createTemporaryDirectories } from "./support/temporary-directories.ts";
 
 const temporary = createTemporaryDirectories(true);
