@@ -2,9 +2,22 @@ import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { fixturePython } from "./support/python.ts";
 import { applyMigrations, migrations } from "../src/workbench/migrations.ts";
 
 export { applyMigrations, migrations };
+
+export function runWorkbenchPython(
+  script: string,
+  args: string[],
+  input?: string,
+) {
+  const scripts = fileURLToPath(new URL("../../scripts", import.meta.url));
+  const program = "import sys\nsys.path.insert(0, sys.argv.pop(1))\n" + script;
+  execFileSync(fixturePython, ["-I", "-B", "-c", program, scripts, ...args], {
+    input,
+  });
+}
 
 export function pythonMigrations(
   paths: string[],
@@ -13,11 +26,10 @@ export function pythonMigrations(
   const script = `
 import sqlite3, sys
 from contextlib import closing
-sys.path.insert(0, sys.argv[1])
 import workbench_db
 
 setup = sys.stdin.read()
-for path in sys.argv[2:]:
+for path in sys.argv[1:]:
     with closing(sqlite3.connect(path)) as database:
         database.row_factory = sqlite3.Row
         database.executescript(setup)
@@ -26,11 +38,7 @@ for path in sys.argv[2:]:
         assert database.execute("PRAGMA foreign_keys").fetchone() == foreign_keys
         assert not database.execute("PRAGMA ignore_check_constraints").fetchone()[0]
 `;
-  const scripts = fileURLToPath(new URL("../../scripts", import.meta.url));
-  const python = process.env.PYTHON?.trim() || "python3";
-  execFileSync(python, ["-I", "-B", "-c", script, scripts, ...paths], {
-    input: setup,
-  });
+  runWorkbenchPython(script, paths, setup);
 }
 
 export function migrationsThrough(version: number) {
